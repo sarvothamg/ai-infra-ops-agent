@@ -1,0 +1,16 @@
+{
+  "events": [
+    {
+      "host": "lab-web-01.example.com",
+      "event": "disk_full"
+    },
+    {
+      "host": "lab-web-01.example.com",
+      "event": "disk_full"
+    },
+    {
+      "host": "lab-api-02.example.com",
+      "event": "certificate_expiring"
+    }
+  ]
+}
