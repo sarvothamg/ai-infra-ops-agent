@@ -23,3 +23,7 @@ python -m uvicorn app:from_env --factory --host 127.0.0.1 --port 8080
 ```
 
 In a terminal with the same generated reader token, run `python gateway/live_gateway_smoke.py` from `platform_lab`. A nonempty real upstream response with `simulation=false` must be observed before claiming live gateway validation. Optional separate upstream API key: `LAB_UPSTREAM_TOKEN` (set only when the local server is explicitly configured for it). Optional separate canary endpoint: `LAB_CANARY_URL`. Both endpoints use the configured upstream model name. Use synthetic data only. Do not expose either service externally.
+
+## Single-cell Kaggle runner
+
+In a fresh personal Kaggle session with Internet and GPU T4 x2 enabled, clone this repository and run `python gateway/kaggle_smoke.py` from `platform_lab`. It installs vLLM 0.36.0 in an isolated temporary environment, binds both services to loopback, uses random temporary credentials and stops its own services at exit. It requires a real GPU session; only Python syntax was validated here. A successful run prints `LIVE GATEWAY INFERENCE: PASSED`.
