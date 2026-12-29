@@ -1,0 +1,23 @@
+services:
+  platform:
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      LAB_TOKEN: ${LAB_TOKEN:?set LAB_TOKEN}
+      LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?set LAB_ADMIN_TOKEN}
+    read_only: true
+    tmpfs: [/tmp]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+  grafana:
+    image: grafana/grafana:12.1.0
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/datasource.yml:/etc/grafana/provisioning/datasources/lab.yml:ro
+      - ./observability/provider.yml:/etc/grafana/provisioning/dashboards/lab.yml:ro
+      - ./observability/dashboard.json:/var/lib/grafana/dashboards/lab.json:ro

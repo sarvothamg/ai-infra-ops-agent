@@ -1,0 +1,13 @@
+# Optional: requires Prometheus Operator, matching serviceMonitorSelector.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: platform
+  namespace: ai-infra-lab
+spec:
+  selector:
+    matchLabels: {app: platform}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
