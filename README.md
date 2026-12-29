@@ -15,4 +15,4 @@ Fictional data only. This is a personal lab prototype, not a production integrat
 
 ## Flagship extension: AI Infrastructure Platform Lab
 
-[Explore the integrated platform, architecture and runnable tests](platform_lab/README.md). FastAPI, deterministic specialist handoffs, mock inference streaming and canary routing, synthetic GPU queue, generated Kubernetes tenant policies and monitoring configuration. **27 local tests and loopback HTTP smoke passed**; actual GPU, cluster, model inference and container deployment remain unverified.
+[Explore the integrated platform, architecture and runnable tests](platform_lab/README.md). FastAPI, deterministic specialist handoffs, mock inference streaming and canary routing, synthetic GPU queue, generated Kubernetes tenant policies and monitoring configuration. **27 local tests and loopback HTTP smoke passed**; Docker Compose and ephemeral Kubernetes runtime passed in [GitHub Actions](https://github.com/sarvothamg/ai-infra-ops-agent/actions/runs/52616875586). Actual GPU hardware and real model inference remain unverified.

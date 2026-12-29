@@ -28,8 +28,8 @@ flowchart LR
 | API platform | FastAPI, bearer roles, per-role rate limits, validation, SQLite audit | Local tests and HTTP smoke verified; not enterprise IAM |
 | Inference serving | OpenAI-style chat response and SSE, deterministic canary selection and output word budget | Mock responses; no model weights, vLLM, CUDA or real tokenization |
 | GPU scheduling | Synthetic 80/40 GiB nodes, best-fit reservations, atomic rollback, queue reconsideration on release | Simulated memory; not a Kubernetes GPU scheduler |
-| Kubernetes | Non-root deployment, resource/probe configuration and generated namespace, quota, default-deny network policy and read-only RBAC | YAML and policy assertions only; no operator or cluster applied |
-| Observability | Prometheus exposition, stable labels, Grafana dashboard, optional ServiceMonitor | Metric output and config assertions; containers not started |
+| Kubernetes | Non-root deployment, resource/probe configuration and generated namespace, quota, default-deny network policy and read-only RBAC | Live ephemeral kind deployment and tenant objects/RBAC verified; no operator or network-policy traffic enforcement test |
+| Observability | Prometheus exposition, stable labels, Grafana dashboard, optional ServiceMonitor | Prometheus target scrape and Grafana health verified in Compose |
 
 ## Run it locally
 
@@ -55,16 +55,18 @@ curl -s http://127.0.0.1:8080/v1/tenants/plan -H "Authorization: Bearer $LAB_ADM
 curl -s http://127.0.0.1:8080/metrics
 ```
 
-Optional Docker Compose: generate a distinct `GRAFANA_PASSWORD` in addition to both lab tokens, then `docker compose up --build`. Ports bind to localhost. Prometheus is on 9090 and Grafana on 3000. Dashboard is provisioned from the repository. Container runtime not validated in this environment.
+Optional Docker Compose: generate a distinct `GRAFANA_PASSWORD` in addition to both lab tokens, then `docker compose up --build`. Ports bind to localhost. Prometheus is on 9090 and Grafana on 3000. Dashboard is provisioned from the repository. Container runtime, API, Prometheus scrape and Grafana health verified in GitHub Actions.
 
-Optional Kubernetes: in an explicitly authorized **personal** cluster only, build `ai-infra-lab:local`, load it into the cluster, create the `ai-infra-lab` namespace and `lab-tokens` Secret with your own generated values, then apply `k8s/platform.yaml`. Use a local port-forward. The separate GPU pod is an optional NVIDIA device-plugin smoke manifest, not used in the synthetic lab. ServiceMonitor requires Prometheus Operator. Neither has been deployed here.
+Optional Kubernetes: in an explicitly authorized **personal** cluster only, build `ai-infra-lab:local`, load it into the cluster, create the `ai-infra-lab` namespace and `lab-tokens` Secret with your own generated values, then apply `k8s/platform.yaml`. Use a local port-forward. The separate GPU pod is an optional NVIDIA device-plugin smoke manifest, not used in the synthetic lab. ServiceMonitor requires Prometheus Operator. The main deployment was verified on ephemeral kind; the optional GPU pod and ServiceMonitor were not deployed.
 
 ## Verification
 
 27 automated tests passed locally, including authentication, authorization, rate limit, agent handoffs, SSE, canary routing, GPU allocation/queue recovery, tenant isolation manifest generation, audit persistence, metric output and configuration consistency. A real local Uvicorn HTTP smoke check passed for health, triage, SSE, simulated GPU reservation and metrics. See [tests](tests/test_platform.py) for executable evidence. The mock scheduler, audit database, rate limit and queue are single-process lab design; audit is local only, memory state is lost on restart, and no TLS or tenant-specific identity enforcement is included. Use synthetic data only.
 
 ### Next validation gates
-- Install containers and run Compose; inspect Grafana and scrape targets.
-- Test Kubernetes policies with a personal kind cluster and compatible CNI.
+- Completed: Compose services, API, Prometheus scrape and Grafana health.
+- Completed: ephemeral kind deployment, tenant policy objects and observer RBAC. NetworkPolicy traffic enforcement remains untested.
 - Replace simulated inference with an authorized local model adapter and measure actual token throughput.
 - Validate GPU-device-plugin scheduling on available personal NVIDIA hardware.
+
+Runtime CI evidence: [Docker Compose and ephemeral Kubernetes jobs both passed](https://github.com/sarvothamg/ai-infra-ops-agent/actions/runs/52616875586). All data and infrastructure were temporary synthetic lab resources.
