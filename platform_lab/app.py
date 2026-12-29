@@ -8,6 +8,9 @@ import sqlite3
 import threading
 import time
 import uuid
+import urllib.request
+import urllib.error
+from urllib.parse import urlsplit
 from collections import Counter, defaultdict, deque
 from typing import Literal
 
@@ -70,9 +73,63 @@ def tenant_objects(t: Tenant):
     ]
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class LocalInference:
+    """Opt-in loopback-only OpenAI-style upstream, with no network proxy or redirects."""
+    def __init__(self, stable_url, model, canary_url=None, api_token=None, timeout=45):
+        if not model or not 0 < timeout <= 120:
+            raise ValueError("Configure a model name and timeout in (0, 120]")
+        self.urls = {"stable": self.validate_url(stable_url)}
+        if canary_url:
+            self.urls["canary"] = self.validate_url(canary_url)
+        self.model, self.api_token, self.timeout = model, api_token, timeout
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+    @staticmethod
+    def validate_url(url):
+        parsed = urlsplit(url)
+        if (parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "::1")
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/") or not parsed.port):
+            raise ValueError("Upstream must be an explicit HTTP loopback address and port")
+        return url.rstrip("/") + "/v1/chat/completions"
+
+    def complete(self, route, body):
+        payload = {"model": self.model, "messages": [m.model_dump() for m in body.messages],
+                   "max_tokens": body.max_tokens, "stream": False, "temperature": 0}
+        headers = {"Content-Type": "application/json"}
+        if self.api_token:
+            headers["Authorization"] = "Bearer " + self.api_token
+        req = urllib.request.Request(self.urls[route], data=json.dumps(payload).encode(), headers=headers)
+        try:
+            with self.opener.open(req, timeout=self.timeout) as response:
+                raw = response.read(1_048_577)
+            if len(raw) > 1_048_576:
+                raise ValueError("response limit")
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get("object") != "chat.completion" or data.get("model") != self.model:
+                raise ValueError("unexpected response")
+            choice = data["choices"][0]
+            reply = choice["message"]["content"]
+            finish = choice["finish_reason"]
+            if not isinstance(reply, str) or not reply.strip() or finish not in ("stop", "length"):
+                raise ValueError("invalid completion")
+            return reply, finish
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise HTTPException(502, "Local inference backend unavailable or invalid") from None
+        except (OSError, urllib.error.URLError, ValueError, KeyError, IndexError, TypeError):
+            # No upstream errors, prompts or credentials returned to caller.
+            raise HTTPException(502, "Local inference backend unavailable or invalid") from None
+
+
 class Platform:
     """State is process-local apart from a SQLite audit trail; no shell or cloud credentials."""
-    def __init__(self, db, token, admin_token, rate=30, canary=20):
+    def __init__(self, db, token, admin_token, rate=30, canary=20, inference=None):
         if not token or not admin_token or token == admin_token:
             raise ValueError("Configure distinct LAB_TOKEN and LAB_ADMIN_TOKEN")
         if not 0 <= canary <= 100 or rate < 1:
@@ -80,6 +137,7 @@ class Platform:
         self.tokens = [(hashlib.sha256(token.encode()).digest(), "reader"),
                        (hashlib.sha256(admin_token.encode()).digest(), "admin")]
         self.rate, self.canary = rate, canary
+        self.inference = inference
         self.lock = threading.RLock()
         self.db = sqlite3.connect(db, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, timestamp REAL, role TEXT, action TEXT, outcome TEXT)")
@@ -139,12 +197,22 @@ class Platform:
         return "canary" if int(hashlib.sha256(request_id.encode()).hexdigest()[:8], 16) % 100 < self.canary else "stable"
 
     def complete(self, body, request_id):
-        # Simulated inference, not a real LLM. Never echoes prompt contents.
         backend = self.backend(request_id)
-        words = f"Offline {backend} simulation. No model inference executed.".split()[:body.max_tokens]
+        if self.inference:
+            if backend not in self.inference.urls:
+                backend = "stable"
+            try:
+                reply, finish = self.inference.complete(backend, body)
+            except HTTPException:
+                with self.lock:
+                    self.counts["inference_error"] += 1
+                raise
+        else:
+            words = f"Offline {backend} simulation. No model inference executed.".split()[:body.max_tokens]
+            reply, finish = " ".join(words), "stop"
         with self.lock:
             self.counts["inference_" + backend] += 1
-        return backend, " ".join(words)
+        return backend, reply, finish
 
     def reserve(self, gib, replicas):
         reservations = []
@@ -192,10 +260,10 @@ class Platform:
 
     def metrics(self):
         with self.lock:
-            lines = ["# HELP lab_events_total Completed simulated operations by category.",
+            lines = ["# HELP lab_events_total Completed lab operations by category.",
                      "# TYPE lab_events_total counter"]
             categories = ("agent_gpu", "agent_kubernetes", "agent_virtualization", "agent_sre",
-                          "inference_stable", "inference_canary", "gpu_reserved", "gpu_queued", "rate_limited")
+                          "inference_stable", "inference_canary", "inference_error", "gpu_reserved", "gpu_queued", "rate_limited")
             lines += [f'lab_events_total{{category="{k}"}} {self.counts[k]}' for k in categories]
             lines += ["# TYPE lab_gpu_free_gib gauge"]
             lines += [f'lab_gpu_free_gib{{node="{n["node"]}"}} {n["free"]}' for n in self.gpus]
@@ -204,10 +272,10 @@ class Platform:
             return "\n".join(lines) + "\n"
 
 
-def create_app(db=":memory:", token=None, admin_token=None, rate=30, canary=20):
-    state = Platform(db, token, admin_token, rate, canary)
+def create_app(db=":memory:", token=None, admin_token=None, rate=30, canary=20, inference=None):
+    state = Platform(db, token, admin_token, rate, canary, inference)
     app = FastAPI(title="AI Infrastructure Platform Lab", version="1.0.0",
-                  description="Personal synthetic infrastructure; no production access.")
+                  description="Personal infrastructure lab; optional loopback inference; no production access.")
     app.state.platform = state
 
     def reader(authorization: str | None = Header(default=None)):
@@ -222,7 +290,7 @@ def create_app(db=":memory:", token=None, admin_token=None, rate=30, canary=20):
 
     @app.get("/healthz")
     def health():
-        return {"status": "ok", "mode": "simulation"}
+        return {"status": "ok", "mode": "simulation" if state.inference is None else "local_inference"}
 
     @app.get("/metrics", response_class=PlainTextResponse)
     def metrics():
@@ -237,19 +305,25 @@ def create_app(db=":memory:", token=None, admin_token=None, rate=30, canary=20):
     @app.post("/v1/chat/completions")
     def completion(body: Completion, role=Depends(reader), x_request_id: str | None = Header(default=None, max_length=128)):
         rid = x_request_id or uuid.uuid4().hex
-        backend, reply = state.complete(body, rid)
+        try:
+            backend, reply, finish_reason = state.complete(body, rid)
+        except HTTPException:
+            state.audit(role, "inference", "upstream_error")
+            raise
         state.audit(role, "inference", backend)
+        simulation = state.inference is None
+        mode = "simulation" if simulation else "local_inference"
         envelope = {"id": "chatcmpl-" + uuid.uuid4().hex, "created": int(time.time()), "model": body.model}
         if body.stream:
             def events():
-                for delta, finish in [({"role": "assistant", "content": reply}, None), ({}, "stop")]:
+                for delta, finish in [({"role": "assistant", "content": reply}, None), ({}, finish_reason)]:
                     data = dict(envelope, object="chat.completion.chunk",
                                 choices=[{"index": 0, "delta": delta, "finish_reason": finish}])
                     yield "data: " + json.dumps(data) + "\n\n"
                 yield "data: [DONE]\n\n"
-            return StreamingResponse(events(), media_type="text/event-stream", headers={"X-Lab-Backend": backend})
-        return dict(envelope, object="chat.completion", simulation=True, backend=backend,
-                    choices=[{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}])
+            return StreamingResponse(events(), media_type="text/event-stream", headers={"X-Lab-Backend": backend, "X-Lab-Mode": mode, "X-Lab-Stream": "buffered"})
+        return dict(envelope, object="chat.completion", simulation=simulation, backend=backend,
+                    choices=[{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": finish_reason}])
 
     @app.post("/v1/gpu/jobs", status_code=201)
     def submit(body: Job, role=Depends(admin)):
@@ -285,6 +359,13 @@ def create_app(db=":memory:", token=None, admin_token=None, rate=30, canary=20):
 
 
 def from_env():
+    upstream = os.getenv("LAB_INFERENCE_URL")
+    inference = None
+    if upstream:
+        inference = LocalInference(upstream, os.getenv("LAB_INFERENCE_MODEL"),
+                                   os.getenv("LAB_CANARY_URL"), os.getenv("LAB_UPSTREAM_TOKEN"))
+    elif os.getenv("LAB_CANARY_URL"):
+        raise ValueError("LAB_CANARY_URL requires LAB_INFERENCE_URL")
     return create_app(os.getenv("LAB_DB", "/tmp/lab.db"), os.getenv("LAB_TOKEN"),
                       os.getenv("LAB_ADMIN_TOKEN"), int(os.getenv("LAB_RATE", "30")),
-                      int(os.getenv("LAB_CANARY", "20")))
+                      int(os.getenv("LAB_CANARY", "20")), inference)

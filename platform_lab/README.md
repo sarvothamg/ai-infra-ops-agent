@@ -1,6 +1,6 @@
 # AI Infrastructure Platform Lab
 
-An original, offline-first personal engineering lab extending the infrastructure advisor into a small platform for synthetic operations. **Not a production system.** The platform uses mock inference and synthetic GPU scheduling; independent GPU and real model inference tests are documented below.
+An original, offline-first personal engineering lab extending the infrastructure advisor into a small platform for synthetic operations. **Not a production system.** The platform defaults to mock inference and synthetic GPU scheduling; an opt-in local inference adapter is available. Independent GPU and real model inference tests are documented below.
 
 ## Architecture
 
@@ -15,6 +15,7 @@ flowchart LR
   API --> Gateway[OpenAI-style streaming gateway]
   Gateway --> Stable[Mock stable backend]
   Gateway --> Canary[Mock canary backend]
+  Gateway -. optional .-> Local[Local HTTP model server]
   API --> Scheduler[Synthetic GPU queue and reservations]
   API --> Policy[Tenant manifest generator]
   API --> Audit[(SQLite audit)]
@@ -26,7 +27,7 @@ flowchart LR
 |---|---|---|
 | Agent orchestration | Four specialist routes, multiple handoffs, fixed read-only tools, human review | Deterministic routing, not an autonomous LLM |
 | API platform | FastAPI, bearer roles, per-role rate limits, validation, SQLite audit | Local tests and HTTP smoke verified; not enterprise IAM |
-| Inference serving | OpenAI-style chat response and SSE, deterministic canary selection and output word budget | Mock responses in this API; separate real vLLM/Transformers smoke tests passed |
+| Inference serving | OpenAI-style chat response and SSE, deterministic canary selection and output word budget | Default mock responses; opt-in loopback adapter tested against HTTP fixtures; live gateway-to-vLLM pending |
 | GPU scheduling | Synthetic 80/40 GiB nodes, best-fit reservations, atomic rollback, queue reconsideration on release | Simulated memory; not a Kubernetes GPU scheduler |
 | Kubernetes | Non-root deployment, resource/probe configuration and generated namespace, quota, default-deny network policy and read-only RBAC | Live ephemeral kind deployment and tenant objects/RBAC verified; no operator or network-policy traffic enforcement test |
 | Observability | Prometheus exposition, stable labels, Grafana dashboard, optional ServiceMonitor | Prometheus target scrape and Grafana health verified in Compose |
@@ -63,6 +64,10 @@ Optional Kubernetes: in an explicitly authorized **personal** cluster only, buil
 
 [GPU and inference test results and reproduction scripts](gpu_validation/README.md): two real NVIDIA Tesla T4 GPUs, CUDA computations on both, Transformers model generation and vLLM 0.36.0 offline generation on separate GPUs. Notebook output supplied by the portfolio owner; not a GitHub CI hardware test. The platform gateway and scheduler remain simulated.
 
+## Local inference gateway extension
+
+[Configuration, safety constraints and live smoke script](gateway/README.md). 12 additional loopback HTTP fixture tests passed. Actual integrated vLLM server test remains pending.
+
 ## Verification
 
 27 automated tests passed locally, including authentication, authorization, rate limit, agent handoffs, SSE, canary routing, GPU allocation/queue recovery, tenant isolation manifest generation, audit persistence, metric output and configuration consistency. A real local Uvicorn HTTP smoke check passed for health, triage, SSE, simulated GPU reservation and metrics. See [tests](tests/test_platform.py) for executable evidence. The mock scheduler, audit database, rate limit and queue are single-process lab design; audit is local only, memory state is lost on restart, and no TLS or tenant-specific identity enforcement is included. Use synthetic data only.
@@ -70,7 +75,7 @@ Optional Kubernetes: in an explicitly authorized **personal** cluster only, buil
 ### Next validation gates
 - Completed: Compose services, API, Prometheus scrape and Grafana health.
 - Completed: ephemeral kind deployment, tenant policy objects and observer RBAC. NetworkPolicy traffic enforcement remains untested.
-- Replace simulated inference with an authorized local model adapter and measure actual token throughput.
+- Local model adapter implemented and HTTP contract tested; validate the actual vLLM server integration and measure token throughput.
 - Validate GPU-device-plugin scheduling on an authorized NVIDIA Kubernetes cluster; standalone CUDA computation already passed.
 
 Runtime CI evidence: [Docker Compose and ephemeral Kubernetes jobs both passed](https://github.com/sarvothamg/ai-infra-ops-agent/actions/runs/52616875586). All data and infrastructure were temporary synthetic lab resources.
