@@ -1,0 +1,107 @@
+name: Runtime Lab Validation
+on:
+  push:
+    paths:
+      - 'platform_lab/**'
+      - '.github/workflows/runtime-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker-compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: platform_lab
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start local services
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LAB_TOKEN="$(openssl rand -hex 24)"
+          export LAB_ADMIN_TOKEN="$(openssl rand -hex 24)"
+          export GRAFANA_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$LAB_TOKEN"
+          echo "::add-mask::$LAB_ADMIN_TOKEN"
+          echo "::add-mask::$GRAFANA_PASSWORD"
+          printf 'LAB_TOKEN=%s\nLAB_ADMIN_TOKEN=%s\nGRAFANA_PASSWORD=%s\n' "$LAB_TOKEN" "$LAB_ADMIN_TOKEN" "$GRAFANA_PASSWORD" >> "$GITHUB_ENV"
+          docker compose up --build -d
+      - name: Validate API, Grafana and Prometheus scrape
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/runtime_smoke.py
+          curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 http://localhost:3000/api/health | python -c 'import json,sys; assert json.load(sys.stdin)["database"]=="ok"'
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error 'http://localhost:9090/api/v1/query?query=up%7Bjob%3D%22platform%22%7D' | python -c 'import json,sys; assert any(x["value"][1]=="1" for x in json.load(sys.stdin)["data"]["result"])'; then
+              echo "Prometheus platform target UP"
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Clean up
+        if: always()
+        run: |
+          docker compose ps
+          docker compose down --volumes || true
+  kubernetes-kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: platform_lab
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up ephemeral cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v kind >/dev/null; then
+            curl --fail --silent --show-error --location https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 -o /tmp/kind
+            sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+          fi
+          kind create cluster --name ai-lab --wait 120s
+          kubectl config current-context
+          test "$(kubectl config current-context)" = kind-ai-lab
+      - name: Build and load API image
+        run: |
+          docker build -t ai-infra-lab:local .
+          kind load docker-image ai-infra-lab:local --name ai-lab
+      - name: Deploy and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LAB_TOKEN="$(openssl rand -hex 24)"
+          export LAB_ADMIN_TOKEN="$(openssl rand -hex 24)"
+          echo "::add-mask::$LAB_TOKEN"
+          echo "::add-mask::$LAB_ADMIN_TOKEN"
+          kubectl create namespace ai-infra-lab
+          kubectl -n ai-infra-lab create secret generic lab-tokens --from-literal=LAB_TOKEN="$LAB_TOKEN" --from-literal=LAB_ADMIN_TOKEN="$LAB_ADMIN_TOKEN"
+          kubectl apply -f k8s/platform.yaml
+          kubectl -n ai-infra-lab rollout status deployment/platform --timeout=180s
+          kubectl -n ai-infra-lab port-forward service/platform 8080:8080 >/tmp/port-forward.log 2>&1 &
+          pf=$!
+          trap 'kill "$pf" 2>/dev/null || true' EXIT
+          python tests/runtime_smoke.py
+          python - <<'PY'
+          import json, os, urllib.request, subprocess
+          request = urllib.request.Request("http://localhost:8080/v1/tenants/plan", data=json.dumps({"name":"demo","cpu":2,"memory_gib":4,"gpus":0}).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+os.environ["LAB_ADMIN_TOKEN"]})
+          with urllib.request.urlopen(request, timeout=10) as response:
+              plan=json.load(response)
+          assert plan["applied"] is False
+          for obj in plan["objects"]:
+              subprocess.run(["kubectl","apply","-f","-"],input=json.dumps(obj),text=True,check=True)
+          subprocess.run(["kubectl","-n","lab-demo","get","resourcequota,networkpolicy,role,rolebinding"],check=True)
+          subprocess.run(["kubectl","auth","can-i","list","pods","-n","lab-demo","--as=system:serviceaccount:lab-demo:observer"],check=True)
+          denied=subprocess.run(["kubectl","auth","can-i","delete","pods","-n","lab-demo","--as=system:serviceaccount:lab-demo:observer"],capture_output=True,text=True)
+          assert denied.stdout.strip()=="no"
+          print("Tenant quota and network-policy objects accepted; observer RBAC tested")
+          PY
+      - name: Cleanup temporary cluster
+        if: always()
+        run: |
+          kubectl -n ai-infra-lab get pods || true
+          kind delete cluster --name ai-lab || true
