@@ -2,7 +2,7 @@
 
 Default execution remains offline/synthetic. The opt-in adapter accepts only explicit HTTP loopback IP addresses and ports, rejects redirects, disables proxy routing, forwards only the validated chat payload and a separately configured upstream token, and fails closed on malformed or unreachable upstream responses. A second local server is optional for canary routing. SSE is **buffered**, not token-by-token upstream streaming.
 
-The 12 new HTTP fixture integration tests and the 27 original platform tests passed locally (39 total). The adapter is not yet end-to-end verified against an actual running vLLM server. The independent [GPU and vLLM offline inference lab](../gpu_validation/README.md) has passed; it is not proof of this integrated API path.
+The 12 new HTTP fixture integration tests and the 27 original platform tests passed locally (39 total). The adapter passed a real non-streaming gateway-to-vLLM smoke test in the owner's personal Kaggle notebook on 2026-12-29. [Evidence and limitations](EVIDENCE.md). The independent [GPU and vLLM offline inference lab](../gpu_validation/README.md) has passed; it is not proof of this integrated API path.
 
 ## Personal runtime only
 
@@ -26,4 +26,4 @@ In a terminal with the same generated reader token, run `python gateway/live_gat
 
 ## Single-cell Kaggle runner
 
-In a fresh personal Kaggle session with Internet and GPU T4 x2 enabled, clone this repository and run `python gateway/kaggle_smoke.py` from `platform_lab`. It installs vLLM 0.36.0 in an isolated temporary environment, binds both services to loopback, uses random temporary credentials and stops its own services at exit. It requires a real GPU session; only Python syntax was validated here. A successful run prints `LIVE GATEWAY INFERENCE: PASSED`.
+In a fresh personal Kaggle session with Internet and GPU T4 x2 enabled, clone this repository and run `python gateway/kaggle_smoke.py` from `platform_lab`. It installs vLLM 0.36.0 in an isolated temporary environment, binds both services to loopback, uses random temporary credentials and stops its own services at exit. It requires a real GPU session; the owner ran it successfully in a personal GPU notebook (see evidence). A successful run prints `LIVE GATEWAY INFERENCE: PASSED`.

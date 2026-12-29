@@ -27,7 +27,7 @@ flowchart LR
 |---|---|---|
 | Agent orchestration | Four specialist routes, multiple handoffs, fixed read-only tools, human review | Deterministic routing, not an autonomous LLM |
 | API platform | FastAPI, bearer roles, per-role rate limits, validation, SQLite audit | Local tests and HTTP smoke verified; not enterprise IAM |
-| Inference serving | OpenAI-style chat response and SSE, deterministic canary selection and output word budget | Default mock responses; opt-in loopback adapter tested against HTTP fixtures; live gateway-to-vLLM pending |
+| Inference serving | OpenAI-style chat response and SSE, deterministic canary selection and output word budget | Default mock responses; opt-in loopback adapter tested against HTTP fixtures and a real vLLM non-streaming request in a personal Kaggle notebook |
 | GPU scheduling | Synthetic 80/40 GiB nodes, best-fit reservations, atomic rollback, queue reconsideration on release | Simulated memory; not a Kubernetes GPU scheduler |
 | Kubernetes | Non-root deployment, resource/probe configuration and generated namespace, quota, default-deny network policy and read-only RBAC | Live ephemeral kind deployment and tenant objects/RBAC verified; no operator or network-policy traffic enforcement test |
 | Observability | Prometheus exposition, stable labels, Grafana dashboard, optional ServiceMonitor | Prometheus target scrape and Grafana health verified in Compose |
@@ -62,11 +62,11 @@ Optional Kubernetes: in an explicitly authorized **personal** cluster only, buil
 
 ## Real hardware and model validation
 
-[GPU and inference test results and reproduction scripts](gpu_validation/README.md): two real NVIDIA Tesla T4 GPUs, CUDA computations on both, Transformers model generation and vLLM 0.36.0 offline generation on separate GPUs. Notebook output supplied by the portfolio owner; not a GitHub CI hardware test. The platform gateway and scheduler remain simulated.
+[GPU and inference test results and reproduction scripts](gpu_validation/README.md): two real NVIDIA Tesla T4 GPUs, CUDA computations on both, Transformers model generation and vLLM 0.36.0 offline generation on separate GPUs. Notebook output supplied by the portfolio owner; not a GitHub CI hardware test. The gateway defaults to simulated inference but its optional real vLLM route passed a separate personal lab test. The scheduler remains simulated.
 
 ## Local inference gateway extension
 
-[Configuration, safety constraints and live smoke script](gateway/README.md). 12 additional loopback HTTP fixture tests passed. Actual integrated vLLM server test remains pending.
+[Configuration, safety constraints and live smoke script](gateway/README.md). 12 additional loopback HTTP fixture tests passed. A real non-streaming gateway-to-vLLM request passed on 2026-12-29 (owner-provided notebook output). [Evidence](gateway/EVIDENCE.md).
 
 ## Verification
 
@@ -75,7 +75,7 @@ Optional Kubernetes: in an explicitly authorized **personal** cluster only, buil
 ### Next validation gates
 - Completed: Compose services, API, Prometheus scrape and Grafana health.
 - Completed: ephemeral kind deployment, tenant policy objects and observer RBAC. NetworkPolicy traffic enforcement remains untested.
-- Local model adapter implemented and HTTP contract tested; validate the actual vLLM server integration and measure token throughput.
+- Local model adapter passed HTTP contract and real vLLM non-streaming smoke tests; token throughput, true upstream streaming, and real canary backend remain unvalidated.
 - Validate GPU-device-plugin scheduling on an authorized NVIDIA Kubernetes cluster; standalone CUDA computation already passed.
 
 Runtime CI evidence: [Docker Compose and ephemeral Kubernetes jobs both passed](https://github.com/sarvothamg/ai-infra-ops-agent/actions/runs/52616875586). All data and infrastructure were temporary synthetic lab resources.
